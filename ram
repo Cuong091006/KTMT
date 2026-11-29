@@ -11,7 +11,7 @@ module dma_datapath_master #(
     input  wire                  rst_n,
 
     // --------------------------------------------------------
-    // Kết nối với Khối Thanh ghi (Thành viên 2)
+    // Kết nối với Khối Thanh ghi 
     // --------------------------------------------------------
     input  wire                  cfg_start_pulse, // Xung bắt đầu phiên truyền mới
     input  wire                  cfg_abort,       // Yêu cầu dừng/hủy khẩn cấp
@@ -29,7 +29,7 @@ module dma_datapath_master #(
     output wire                  fifo_full,
 
     // --------------------------------------------------------
-    // Kết nối điều khiển với Core FSM (Thành viên 1)
+    // Kết nối điều khiển với Core FSM 
     // --------------------------------------------------------
     input  wire                  dp_req_bus,      // FSM yêu cầu Data Path xin bus
     input  wire                  dp_do_read,      // FSM cho phép thực hiện chu kỳ đọc RAM/nguồn
