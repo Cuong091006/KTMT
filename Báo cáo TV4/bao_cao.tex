@@ -1,0 +1,180 @@
+% !TeX program = xelatex
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{fontspec,graphicx,xcolor,booktabs,tabularx,float}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{TeX Gyre Termes}}
+\IfFontExistsTF{Consolas}{\setmonofont{Consolas}[Scale=MatchLowercase]}{\setmonofont{Latin Modern Mono}[Scale=MatchLowercase]}
+\definecolor{accent}{HTML}{006A63}
+\definecolor{ink}{HTML}{173444}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\arraystretch}{1.35}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\newcommand{\heading}[1]{\par{\Large\bfseries\color{ink}#1}\par}
+\newcommand{\subhead}[1]{\par{\large\bfseries\color{accent}#1}\par}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\begin{document}
+{\small\bfseries\color{accent} KIẾN TRÚC MÁY TÍNH \quad / \quad THÀNH VIÊN 4}\par
+{\Huge\bfseries\color{ink} Báo cáo kiểm thử\\ bộ điều khiển DMA}\par
+\medskip
+Hai testbench Verilog được chạy bằng Icarus Verilog trên bộ mã tích hợp của dự án. Testbench đơn vị đạt \textbf{11/11 bước kiểm tra FSM}. Testbench hệ thống đạt \textbf{4/4 ca}, gồm truy cập thanh ghi, truyền một word, truyền tám word và reset.
+\subhead{Phạm vi công việc của TV4}
+TV4 xây dựng môi trường mô phỏng, tạo kích thích đầu vào, xác định điều kiện đạt và đối chiếu dữ liệu RAM sau mỗi lượt truyền. Khi tích hợp, TV4 dùng datapath 14 cổng tương thích với giao tiếp bộ nhớ của hệ thống. Việc tổng hợp mạch và đánh giá tài nguyên thuộc phần bàn giao cho TV5.
+\subhead{Môi trường mô phỏng}
+\begin{tabularx}{\linewidth}{@{}p{0.27\linewidth}X@{}}
+\toprule
+\textbf{Thành phần} & \textbf{Vai trò trong phép thử}\\ \midrule
+Testbench đơn vị & Kích thích trực tiếp \code{dma_fsm}, so sánh trạng thái và năm đầu ra với giá trị mong đợi.\\
+Testbench hệ thống & Ghép \code{dma_controller} với RAM và bộ phân xử bus giả lập. Tạo clock chu kỳ 10 ns, điều khiển reset và đếm số ca đạt.\\
+CPU và ngoại vi & Trong testbench hệ thống, các tác vụ thực hiện đọc/ghi thanh ghi và chờ ngắt. Testbench điều khiển trực tiếp \code{dreq}. Dự án còn có mô hình CPU và ngoại vi riêng để tái sử dụng.\\
+RAM và bộ phân xử & RAM nạp mẫu nguồn, phản hồi truy cập và so sánh từng word đích. Bộ phân xử nhận \code{bus_req} và trả \code{bus_grant}.\\
+\bottomrule
+\end{tabularx}
+\subhead{Điều kiện đạt của một ca truyền}
+Testbench ghi địa chỉ nguồn, địa chỉ đích và số word vào các thanh ghi tại \code{0x0}, \code{0x4} và \code{0x8}. Sau đó nó ghi \code{0x3} vào thanh ghi điều khiển tại \code{0xC} để bật DMA và ngắt, rồi kích hoạt \code{dreq}. Ca truyền chỉ đạt khi ngắt xuất hiện trong 500 chu kỳ chờ \emph{và} mọi word đích đều khớp với nguồn. Sau phép so sánh, testbench ghi \code{0x8} vào thanh ghi điều khiển để xóa cờ ngắt.
+\newpage
+\heading{Từ cấu hình của CPU đến giao dịch trên RAM}
+Để đọc một lượt truyền, cần phân biệt hai loại địa chỉ. \code{cpu_addr} rộng 4 bit và chọn thanh ghi của DMA. \code{mem_addr} rộng 32 bit và mang địa chỉ byte trong RAM. Ở ca truyền một word, CPU ghi giá trị \code{0x80} vào thanh ghi có địa chỉ \code{0x4}. Sau khi DMA được cấp bus, \code{0x80} mới xuất hiện trên đường địa chỉ RAM ở pha ghi.
+\subhead{Bốn lần ghi tạo thành một lệnh truyền}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule \textbf{Thanh ghi} & \textbf{Giá trị ở ca 2} & \textbf{Ý nghĩa}\\ \midrule
+SRC, \code{0x0} & \code{0x10} & Địa chỉ byte đầu tiên của vùng nguồn.\\
+DST, \code{0x4} & \code{0x80} & Địa chỉ byte đầu tiên của vùng đích.\\
+LEN, \code{0x8} & \code{0x01} & Số word 32 bit cần chép. Một word chiếm bốn byte.\\
+CTRL, \code{0xC} & \code{0x03} & Bit 0 cho phép DMA hoạt động. Bit 1 cho phép báo ngắt khi truyền xong.\\
+\bottomrule\end{tabularx}
+\subhead{Ba điều kiện điều khiển tiến độ truyền}
+\textbf{Khi nào được bắt đầu?} FSM chỉ rời IDLE khi đồng thời có \code{dma_en} từ khối thanh ghi và \code{dreq} từ phía ngoại vi. Việc ghi thanh ghi chuẩn bị nội dung lệnh, còn sự xuất hiện đồng thời của hai tín hiệu cho phép FSM bắt đầu xin bus.
+
+\textbf{Khi nào được dùng bus?} FSM bật \code{bus_req}. Bộ phân xử lấy mẫu yêu cầu theo clock rồi trả \code{bus_grant}. FSM giữ yêu cầu trong khi chờ và trong suốt lần truyền. Vì vậy một lần cấp bus có thể phục vụ cả tám word ở ca 3.
+
+\textbf{Khi nào được đổi địa chỉ?} Datapath giữ lệnh đọc đến khi RAM phản hồi qua \code{mem_ready}. Nó lấy dữ liệu vừa đọc rồi phát lệnh ghi đến địa chỉ đích. Sau phản hồi của pha ghi, nó tăng cả hai con trỏ thêm 4 byte. Nếu còn word, chu trình đọc--ghi lặp lại. Sau word cuối, datapath phát \code{transfer_done} cho FSM.
+\subhead{Hai nơi nhận thông báo hoàn tất}
+Ở trạng thái DONE, FSM phát \code{dack} cho ngoại vi và \code{dma_done} cho khối thanh ghi. Khối thanh ghi chốt cờ \code{intr_pending} rồi tự xóa \code{dma_en}. CPU thấy \code{intr} ở mức cao khi cờ đang chờ và bit cho phép ngắt đều bằng 1. Vì cờ được lưu, CPU có thể thấy ngắt sau khi xung \code{dack} đã kết thúc.
+\newpage
+\heading{Kiểm thử máy trạng thái}
+Testbench kiểm tra chuỗi \code{IDLE}, \code{REQ_BUS}, \code{TRANSFER}, \code{DONE} và trở lại \code{IDLE}. Tại mỗi bước, nó đối chiếu đồng thời trạng thái với \code{bus_req}, \code{start_transfer}, \code{dack}, \code{dma_done} và \code{dma_busy}.
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{hinh/fsm-log.png}
+\caption{Các dòng kết quả từ lần chạy \code{tb_dma_fsm}. Mỗi dòng PASS tương ứng với một lần so sánh trạng thái và năm đầu ra.}
+\end{figure}
+\subhead{Diễn giải kết quả}
+\textbf{Bước 1--4.} FSM ở trạng thái nghỉ trong và sau reset. Khi chỉ có một trong hai điều kiện \code{dreq} hoặc \code{dma_en}, FSM tiếp tục ở trạng thái nghỉ.
+
+\textbf{Bước 5--8.} Khi cả hai điều kiện đều đúng, FSM yêu cầu bus và giữ yêu cầu trong thời gian chờ cấp quyền. Khi nhận \code{bus_grant}, FSM bắt đầu truyền và tiếp tục giữ quyền sử dụng bus.
+
+\textbf{Bước 9--11.} Khi có \code{transfer_done}, FSM vào \code{DONE}, nhả yêu cầu bus và bật \code{dack} cùng \code{dma_done} trong một chu kỳ. Bước cuối kích hoạt reset giữa hai cạnh clock khi đang truyền và kiểm tra FSM trở về \code{IDLE}.
+\newpage
+\heading{Cách testbench phát hiện sai lệch của FSM}
+Tác vụ \code{check_fsm} trong \code{tb_dma_fsm.v} nhận trạng thái và năm bit đầu ra dự kiến. Nó ghép sáu trường thực tế thành một giá trị rồi so sánh với mẫu mong đợi bằng toán tử \code{===}. Vì các giá trị mong đợi đều xác định, một bit X (chưa xác định) hoặc Z (trở kháng cao) ở bất kỳ trường nào cũng làm bước kiểm tra thất bại.
+\subhead{Bảng giá trị dùng để đối chiếu}
+\begin{center}\begin{tabular}{@{}lccccc@{}}\toprule
+\textbf{Trạng thái} & \textbf{Xin bus} & \textbf{Bắt đầu truyền} & \textbf{DACK} & \textbf{Done} & \textbf{Busy}\\\midrule
+IDLE (00) & 0 & 0 & 0 & 0 & 0\\
+REQ\_BUS (01) & 1 & 0 & 0 & 0 & 1\\
+TRANSFER (10) & 1 & 1 & 0 & 0 & 1\\
+DONE (11) & 0 & 0 & 1 & 1 & 1\\\bottomrule
+\end{tabular}\end{center}
+Cột bắt đầu truyền là \code{start_transfer}. Tín hiệu này duy trì mức cao suốt trạng thái TRANSFER. Ở DONE, yêu cầu bus đã hạ nhưng \code{dma_busy} vẫn bằng 1. FSM còn một chu kỳ phát xác nhận hoàn tất trước khi trở về IDLE. Nếu mạch chuyển đúng trạng thái nhưng nhả bus sớm hoặc báo hết bận sớm, phép so sánh vẫn phát hiện được sai lệch.
+\subhead{Vì sao cần các bước chờ?}
+Trong bước 6, testbench đợi ba cạnh lên trong khi quyền dùng bus chưa được cấp. Nếu FSM tự chuyển trạng thái chỉ vì đã chờ lâu, phép so sánh cuối khoảng chờ sẽ sai. Ở bước 8, testbench chờ thêm bốn cạnh lên khi \code{transfer_done} còn bằng 0. Bước này kiểm tra khả năng duy trì trạng thái truyền trong thời gian datapath còn xử lý.
+\subhead{Vì sao bước 11 kiểm tra được reset bất đồng bộ?}
+Testbench khởi động lượt truyền mới, chờ hai cạnh lên rồi kéo \code{rst_n} xuống sau cạnh lên 3 ns. Nó lấy mẫu thêm 1 ns sau đó. Với chu kỳ clock 10 ns, lần lấy mẫu diễn ra trước cạnh lên kế tiếp. Trạng thái đã trở về IDLE tại điểm này cho thấy reset có hiệu lực giữa hai cạnh clock.
+
+Mỗi lần gọi \code{check_fsm} chỉ tăng bộ đếm một bước. Vì vậy 11/11 là số điểm so sánh đạt trong kịch bản đã chạy. Muốn phát hiện một sai lệch ngắn giữa hai điểm lấy mẫu, có thể bổ sung điều kiện giám sát liên tục theo chu kỳ.
+\newpage
+\heading{Kiểm thử hệ thống}
+\begin{tabularx}{\linewidth}{@{}p{0.24\linewidth}X@{}}
+\toprule \textbf{Ca kiểm thử} & \textbf{Dữ liệu và kết quả quan sát}\\ \midrule
+1. Thanh ghi & CPU ghi \code{0x100} vào SRC và đọc lại đúng giá trị.\\
+2. Một word & RAM đọc \code{0xCAFE0001} tại \code{0x10} ở 235 ns và ghi cùng giá trị vào \code{0x80} ở 255 ns.\\
+3. Tám word & Tám word liên tiếp từ \code{0x100} được chép đến vùng bắt đầu tại \code{0x200}. Word cuối \code{0x55AA0007} được ghi tại \code{0x21C} ở 765 ns.\\
+4. Reset & Sau reset, CPU đọc SRC bằng 0 và đường ngắt \code{intr} ở mức thấp.\\
+\bottomrule
+\end{tabularx}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{hinh/top-log.png}
+\caption{Nhật ký PowerShell của \code{tb_dma_top}. Các dòng RAM DOC và RAM GHI cho thấy từng cặp địa chỉ nguồn, đích và giá trị truyền. Dòng tổng kết ghi nhận 4/4 ca đạt.}
+\end{figure}
+\newpage
+\heading{Phân tích hai ca truyền dữ liệu}
+\subhead{Ca 2. Theo dấu một word}
+RAM nạp \code{0xCAFE0001} tại địa chỉ nguồn \code{0x10}. Trong ảnh PowerShell, dòng RAM DOC ghi mốc 235000, tương ứng 235 ns với đơn vị hiển thị 1 ps. Dòng RAM GHI tại 255 ns cho thấy cùng giá trị đã tới địa chỉ \code{0x80}. Hai sự kiện cách nhau 20 ns, bằng hai chu kỳ clock. Thời gian phục vụ toàn bộ yêu cầu còn bao gồm cấu hình, xin bus và báo ngắt.
+
+RAM có 1024 phần tử, mỗi phần tử 32 bit, tổng dung lượng 4096 byte. Với các địa chỉ căn hàng trong bài, chỉ số phần tử bằng địa chỉ byte chia 4. Do đó phép so sánh cuối ca 2 đối chiếu phần tử số 32 ở đích với phần tử số 4 ở nguồn.
+\subhead{Ca 3. Kiểm tra thứ tự và bước tăng địa chỉ}
+Với word thứ $i$ (đếm từ 0), mẫu nạp là $\texttt{0x55AA0000}+i$. Địa chỉ nguồn bằng $\texttt{0x100}+4i$ và địa chỉ đích bằng $\texttt{0x200}+4i$. Dưới đây là tám cặp sự kiện trong nhật ký PowerShell.
+\begin{center}\begin{tabular}{@{}rllllr@{}}\toprule
+$i$ & \textbf{Nguồn} & \textbf{Đích} & \textbf{Dữ liệu (hex)} & \textbf{Đọc (ns)} & \textbf{Ghi (ns)}\\\midrule
+0 & 0x100 & 0x200 & 55AA0000 & 465 & 485\\
+1 & 0x104 & 0x204 & 55AA0001 & 505 & 525\\
+2 & 0x108 & 0x208 & 55AA0002 & 545 & 565\\
+3 & 0x10C & 0x20C & 55AA0003 & 585 & 605\\
+4 & 0x110 & 0x210 & 55AA0004 & 625 & 645\\
+5 & 0x114 & 0x214 & 55AA0005 & 665 & 685\\
+6 & 0x118 & 0x218 & 55AA0006 & 705 & 725\\
+7 & 0x11C & 0x21C & 55AA0007 & 745 & 765\\\bottomrule
+\end{tabular}\end{center}
+Tám word chiếm 32 byte. Địa chỉ bắt đầu của word cuối cách đầu vùng 28 byte nên lần ghi cuối ở \code{0x21C}. Mỗi word mang giá trị riêng, nhờ đó việc lặp hoặc đảo thứ tự dữ liệu có thể bị phát hiện. Hai lần ghi liên tiếp cách nhau 40 ns trong cấu hình RAM và clock của lần chạy này.
+\newpage
+\heading{Điều kiện đạt của từng ca hệ thống}
+\subhead{Ca 1 và ca 4. Kiểm tra qua giao tiếp CPU}
+Ở ca 1, tác vụ \code{cpu_write} đặt địa chỉ SRC và giá trị \code{0x100} lên bus, đồng thời bật \code{cpu_wr_en} qua cạnh lấy mẫu. Tác vụ \code{cpu_read} chọn lại SRC, bật \code{cpu_rd_en} và lấy dữ liệu sau cạnh lên 1 ns. CPU đọc lại đúng giá trị cho thấy chuỗi ghi, lưu và đọc SRC hoạt động trong phép thử này.
+
+Ở ca 4, testbench giữ reset ở mức thấp hai chu kỳ, nhả reset, rồi đọc SRC và kiểm tra \code{intr}. SRC đã mang giá trị khác 0 từ lượt truyền trước, nên đọc lại 0 là một phép đối chiếu có ý nghĩa. Testbench cũng đã gửi lệnh xóa ngắt cuối ca truyền. Vì vậy quan sát \code{intr=0} sau reset chỉ xác nhận mức cuối của đường ngắt. Để kiểm tra riêng tác dụng của reset lên một ngắt đang chờ, cần kích hoạt reset khi cờ đó còn bằng 1.
+\subhead{Ca 2 và ca 3. Kết hợp kiểm tra ngắt với kiểm tra RAM}
+Tác vụ \code{wait_intr} lấy mẫu \code{intr} ở các cạnh lên và trả về khi thấy mức cao. Giới hạn 500 chu kỳ tương ứng khoảng 5 micro giây ở clock 10 ns. Nhờ giới hạn này, testbench có thể kết thúc và báo lỗi nếu bộ điều khiển bị kẹt giữa giao dịch.
+
+Tiếp theo, \code{verify_transfer} duyệt số word được yêu cầu và so sánh từng ô đích với ô nguồn tương ứng. Ca truyền đạt khi cả \code{intr_ok} lẫn \code{verify_ok} đều bằng 1. Nếu lần chạy cho kết quả khác, hai giá trị này giúp chọn tín hiệu cần kiểm tra trước.\par
+\begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
+\textbf{Thấy ngắt} & \textbf{RAM khớp} & \textbf{Cách diễn giải}\\\midrule
+Có & Có & Ca đạt điều kiện hoàn tất và điều kiện dữ liệu.\\
+Có & Không & Tìm word sai đầu tiên rồi đối chiếu địa chỉ, giá trị và thứ tự ghi.\\
+Không & Có & Theo dõi đường báo hoàn tất từ FSM tới khối thanh ghi, bit cho phép ngắt và thời điểm lấy mẫu.\\
+Không & Không & Kiểm tra lần lượt cấu hình, yêu cầu bus, cấp bus và phản hồi đầu tiên của RAM.\\\bottomrule\end{tabularx}
+\newpage
+\heading{Đối chiếu kết quả trên GTKWave}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{hinh/fsm-wave.png}
+\caption{Dạng sóng FSM từ 0 đến 199 ns. Hàng \code{state[1:0]} cho thấy chuỗi \code{00}, \code{01}, \code{10}, \code{11} rồi trở về \code{00}. Hai tín hiệu \code{dack} và \code{dma_done} cùng lên mức cao ở trạng thái \code{11} (DONE).}
+\end{figure}
+Đọc hàng \code{state[1:0]} cùng với clock. Khi trạng thái đổi từ 01 sang 10, \code{start_transfer} lên cao trong khi \code{bus_req} vẫn giữ mức cao. Khi nhận \code{transfer_done}, FSM chuyển sang 11 ở cạnh lên kế tiếp. Ở cuối bản ghi, lần kéo \code{rst_n} xuống làm FSM quay về 00 ngay trong lượt truyền mới. Đó là tình huống ứng với bước 11 trong ảnh PowerShell.
+
+Chữ X ở cột giá trị bên trái ứng với marker đang ở đầu bản ghi. Khi xem một giao dịch muộn hơn, cần theo đường tín hiệu đến đúng mốc trên trục ngang hoặc đặt marker tại mốc đó.
+\newpage
+\heading{Đọc dạng sóng tích hợp theo một giao dịch}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{hinh/top-wave.png}
+\caption{Dạng sóng hệ thống từ 0 đến 936 ns. Hai khoảng \code{bus_req} ở mức cao tương ứng với hai lượt truyền. Lượt đầu có một cặp đọc/ghi mang giá trị \code{CAFE0001}. Lượt sau có tám cặp đọc/ghi và kết thúc ở địa chỉ đích \code{0x21C}.}
+\end{figure}
+\textbf{1. Tách hai lượt truyền.} Hai khoảng mức cao của \code{bus_req} tương ứng với lượt một word và lượt tám word. Trong mỗi khoảng, theo dõi \code{bus_grant} sau yêu cầu, rồi chuyển xuống các hàng tín hiệu RAM để xác định giao dịch đầu tiên.
+
+\textbf{2. Ghép địa chỉ với đúng dữ liệu.} Ở pha đọc, đối chiếu \code{mem_addr} với \code{mem_rd_en}, \code{mem_ready} và \code{mem_rd_data}. Ở pha ghi, chuyển sang \code{mem_wr_en} và \code{mem_wr_data}. Dữ liệu có thể giữ giá trị cũ khi lệnh đã hạ. Do đó, để xác nhận giao dịch mang giá trị \code{CAFE0001}, cần đọc bus dữ liệu cùng tín hiệu cho phép và phản hồi của RAM.
+
+\textbf{3. Xác định lúc hoàn tất.} Sau pha ghi cuối, \code{dack} xuất hiện trong một chu kỳ rồi \code{intr} lên cao. CPU ghi \code{0x8} vào CTRL để xóa cờ. Trong RTL, bit 3 có cơ chế ghi 1 để xóa. Lệnh này đồng thời ghi 0 vào bit cho phép ngắt khi khối thanh ghi nhận ghi cấu hình. Muốn xác nhận riêng cờ pending đã xóa, có thể đọc lại bit 3 của thanh ghi trạng thái.
+\newpage
+\heading{Kết luận và bàn giao}
+Hai cấp kiểm thử trả lời hai câu hỏi khác nhau. Ở cấp đơn vị, 11 phép so sánh xác nhận FSM chuyển trạng thái và phát tín hiệu điều khiển đúng tại các điểm lấy mẫu. Ở cấp hệ thống, hai ca truyền xác nhận CPU nhận ngắt và dữ liệu đến đúng vùng đích cho độ dài 1 và 8 word. Ca reset kiểm tra riêng thanh ghi SRC và đường ngắt.
+
+Kết quả áp dụng cho cấu hình mô phỏng và các kích thích đã nêu. Độ dài bằng 0, reset giữa giao dịch RAM ở cấp hệ thống và biến thiên độ trễ bộ nhớ là các tình huống có thể bổ sung khi TV5 mở rộng bộ kiểm thử.
+\subhead{Tệp bàn giao và cách tái lập}
+\begin{tabularx}{\linewidth}{@{}lX@{}}\toprule
+\textbf{Vị trí trong dự án} & \textbf{Nội dung}\\ \midrule
+\code{src/} & RTL tích hợp của bộ điều khiển DMA.\\
+\code{tb/testbench/} & Hai testbench \code{tb_dma_fsm.v} và \code{tb_dma_top.v}.\\
+\code{tb/dummy models/} & Các mô hình RAM, bộ phân xử bus, CPU và ngoại vi.\\
+\code{docs/test_plan_tv4.md} & Kế hoạch kiểm thử và ghi chú tích hợp.\\
+\code{docs/test_report_tv4.md} & Báo cáo kiểm thử lưu trong dự án.\\
+\bottomrule\end{tabularx}
+
+Trên Windows, có thể chạy hai lệnh sau từ thư mục gốc dự án với Icarus Verilog. Hai testbench xuất nhật ký và dạng sóng VCD để đối chiếu kết quả.
+\begin{verbatim}
+sim\run_fsm_sim.bat
+sim\run_top_sim.bat
+\end{verbatim}
+\end{document}
+
+
+
+
+
